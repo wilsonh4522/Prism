@@ -1,4 +1,11 @@
+import os
+import httpx
+
 from fastapi import FastAPI
+from dotenv import load_dotenv
+
+load_dotenv()
+API_KEY = os.getenv("POLYGON_API_KEY")
 
 app = FastAPI()
 
@@ -6,3 +13,8 @@ app = FastAPI()
 def add(a: int, b: int):
     return {"message": a + b}
 
+@app.get("/ticker/{ticker}")
+def get_ticker(ticker: str):
+    url = f"https://api.massive.com/v3/reference/tickers/{ticker}?apiKey={API_KEY}"
+    response = httpx.get(url)
+    return response.json()
