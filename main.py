@@ -23,3 +23,12 @@ def get_ticker(ticker: str):
         raise HTTPException(404, detail)
     return data
     
+@app.get("/ticker/{ticker}/price")
+def get_price(ticker: str):
+    url = f"https://api.massive.com/v2/aggs/ticker/{ticker}/prev?apiKey={API_KEY}"
+    response = httpx.get(url)
+    data = response.json()
+    if(data[data["status"] != "OK" or "resultsCount"] == 0):
+        detail = f"{ticker} not found"
+        raise HTTPException(404, detail)
+    return data
