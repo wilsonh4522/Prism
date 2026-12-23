@@ -2,6 +2,8 @@ import os
 import httpx
 import time
 import asyncio
+import anthropic
+import openai
 
 from fastapi import FastAPI, HTTPException
 from dotenv import load_dotenv
@@ -10,6 +12,8 @@ from google import genai
 load_dotenv()
 POLYGON_API_KEY = os.getenv("POLYGON_API_KEY")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY")
+OPENAI_API_KEY = os.getenv("OPEN_API_KEY")
 
 app = FastAPI()
 
@@ -76,22 +80,86 @@ Format the report with these sections:
 4. Key risks: the top 3 risks, each rated Low, Medium, or High.
 5. Bull case vs. bear case: what has to go right, what could go wrong, and what would change your view.
 
-End with exactly these two lines and nothing after them:
-RATING: <Buy, Hold, or Sell>
-CONFIDENCE: <Low, Medium, or High>
+This report is for educational purposes only and is not financial advice. Do not add a disclaimer at the end.
 
-This is for educational purposes only and is not financial advice.
+Rating definitions (over the next 3 months, relative to the S&P 500):
+- Buy: you expect it to outperform.
+- Hold: you expect it to perform roughly in line.
+- Sell: you expect it to underperform.
+
+End with exactly these three lines and nothing after them:
+RATING: <Buy, Hold, or Sell>
+SCORE: <an integer from -5 (strong underperform) to 5 (strong outperform)>
+CONFIDENCE: <Low, Medium, or High>
+"""
+
+SUMMARY_TEMPLATE = """You are a neutral research editor. Three AI analysts (Gemini, Claude, and GPT) each wrote an independent report on {ticker}. Combine them into one balanced summary. Do not favor any analyst, including one that shares your name.
+
+GEMINI REPORT:
+{gemini}
+
+CLAUDE REPORT:
+{claude}
+
+GPT REPORT:
+{gpt}
+
+Write a summary under 400 words with these sections:
+1. Where they agree: the strongest shared points.
+2. Where they disagree: present each view fairly without picking a winner.
+3. Factual concerns: note any claims that conflict between reports or look questionable.
+4. Ratings: list each analyst's RATING, SCORE, and CONFIDENCE.
+
+This summary is for educational purposes only and is not financial advice. Do not add a disclaimer at the end.
+
+End with exactly these three lines and nothing after them:
+CONSENSUS RATING: <Buy, Hold, or Sell>
+AVERAGE SCORE: <the average of the three scores, one decimal place>
+AGREEMENT: <High, Medium, or Low>
 """
 
 def build_prompt(ticker, data):
     return PROMPT_TEMPLATE.format(ticker=ticker, data=data)
 
-@app.get("/ticker/{ticker}/analysis")
-async def gemini_analysis(ticker: str):
-    data = await get_overview(ticker)
+def build_summary_prompt(ticker, gemini, claude, gpt):
+    return SUMMARY_TEMPLATE.format(ticker = ticker, gemini=gemini, claude=claude, gpt=gpt)
+
+async def analyze_with_gemini(prompt):
     async with genai.Client(api_key=GEMINI_API_KEY).aio as client:
         response = await client.models.generate_content(
             model="gemini-3.5-flash-lite",
-            contents=build_prompt(ticker, data)
+            contents=prompt
         )
         return response.text
+
+async def analyze_with_claude(prompt):
+    async with anthropic.AsyncAnthropic(api_key=ANTHROPIC_API_KEY) as client:
+        response = await client.messages.create(
+            model="claude-haiku-5-5",
+            max_tokens=6000,
+            messages=[{"role" : "user", "content" : prompt}]
+        )
+        for block in response.content:
+            if block.type == "text":
+                return block.text
+
+async def analyze_with_gpt(prompt):
+    async with openai.AsyncOpenAI(api_key=OPENAI_API_KEY) as client:
+        response = await client.responses.create(
+            model="gpt-6.2-sol",
+            input=prompt
+        )
+        return response.output_text
+
+@app.get("/ticker/{ticker}/analysis")
+async def analysis(ticker: str):
+    data = await get_overview(ticker)
+    prompt = build_prompt(ticker, data)
+    gemini, claude, gpt = await asyncio.gather(analyze_with_gemini(prompt), analyze_with_claude(prompt),  analyze_with_gpt(prompt))
+    summary_prompt =  build_summary_prompt(ticker, gemini, claude, gpt)
+    claude_summary = await analyze_with_claude(summary_prompt)
+    return {"gpt" : gpt, "claude" : claude, "gemini" : gemini, "summary" : claude_summary}
+
+
+
+
