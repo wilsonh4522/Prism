@@ -4,6 +4,7 @@ import time
 import asyncio
 import anthropic
 import openai
+import asyncpg
 
 from fastapi import FastAPI, HTTPException
 from dotenv import load_dotenv
@@ -14,6 +15,7 @@ POLYGON_API_KEY = os.getenv("POLYGON_API_KEY")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY")
 OPENAI_API_KEY = os.getenv("OPEN_API_KEY")
+DATABASE_URL = os.getenv("DATABASE_URL")
 
 app = FastAPI()
 
@@ -154,12 +156,45 @@ async def analyze_with_gpt(prompt):
 @app.get("/ticker/{ticker}/analysis")
 async def analysis(ticker: str):
     data = await get_overview(ticker)
+    current_price = data["Price"]["results"][0]["c"]
+    spy_data = await get_price("SPY")
+    spy_price = spy_data["results"][0]["c"]
     prompt = build_prompt(ticker, data)
     gemini, claude, gpt = await asyncio.gather(analyze_with_gemini(prompt), analyze_with_claude(prompt),  analyze_with_gpt(prompt))
     summary_prompt =  build_summary_prompt(ticker, gemini, claude, gpt)
     claude_summary = await analyze_with_claude(summary_prompt)
+    await save_analysis(ticker, current_price, spy_price, claude_summary, {"gpt" : gpt, "claude" : claude, "gemini" : gemini})
     return {"gpt" : gpt, "claude" : claude, "gemini" : gemini, "summary" : claude_summary}
 
+def parse_verdict(text):
+    rating = None
+    score = None
+    confidence = None
+    for line in text.splitlines():
+        if line.startswith("RATING:"):
+            rating = line.split(":")[1].strip()
+        elif line.startswith("SCORE:"):
+            score = int(line.split(":")[1].strip())
+        elif line.startswith("CONFIDENCE:"):
+            confidence = line.split(":")[1].strip()
+    return {"rating" : rating, "score" : score, "confidence" : confidence}
 
+async def save_analysis(ticker, price, spy_price, summary, reports):
+    analysis_sql = """
+        INSERT INTO analyses (ticker, price, spy_price, summary)
+        VALUES ($1, $2, $3, $4)
+        RETURNING id;
+    """
+    reports_sql = """
+        INSERT INTO reports (analysis_id, model, rating, score, confidence, report)
+        VALUES ($1, $2, $3, $4, $5, $6)
+    """
 
+    conn = await asyncpg.connect(DATABASE_URL)
+    analysis_id = await conn.fetchval(analysis_sql, ticker, price, spy_price, summary)
+
+    for model, text in reports.items():
+        verdict = parse_verdict(text)
+        await conn.execute(reports_sql, analysis_id, model, verdict["rating"], verdict["score"], verdict["confidence"], text)
+    await conn.close()
 
