@@ -5,6 +5,7 @@ import asyncio
 import anthropic
 import openai
 import asyncpg
+import random
 
 from fastapi import FastAPI, HTTPException
 from dotenv import load_dotenv
@@ -16,6 +17,7 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY")
 OPENAI_API_KEY = os.getenv("OPEN_API_KEY")
 DATABASE_URL = os.getenv("DATABASE_URL")
+USE_MOCKS = os.getenv("USE_MOCKS")
 
 app = FastAPI()
 
@@ -24,6 +26,31 @@ def add(a: int, b: int):
     return {"message": a + b}
 
 async def fetch_check(url: str, detail):
+    if USE_MOCKS:
+        await asyncio.sleep(random.uniform(0.05, 0.3))
+
+        if "/prev" in url:   # price endpoint
+            return {
+                "status": "OK",
+                "resultsCount": 1,
+                "results": [{"o": 100.0, "h": 105.0, "l": 98.0,
+                             "c": round(random.uniform(50, 500), 2), "v": 1000000}],
+            }
+
+        if "news" in url:    # news endpoint
+            return {
+                "status": "OK",
+                "results": [{"title": "Mock headline",
+                             "published_utc": "2026-12-25T00:00:00Z",
+                             "description": "Mock news article."}],
+            }
+
+        # otherwise: ticker details endpoint
+        return {
+            "status": "OK",
+            "results": {"ticker": "MOCK", "name": "Mock Company", "market_cap": 1000000000},
+        }
+
     async with httpx.AsyncClient() as client:
         response = await client.get(url)
     data = response.json()
@@ -127,6 +154,17 @@ def build_summary_prompt(ticker, gemini, claude, gpt):
     return SUMMARY_TEMPLATE.format(ticker = ticker, gemini=gemini, claude=claude, gpt=gpt)
 
 async def analyze_with_gemini(prompt):
+    if USE_MOCKS:
+        await asyncio.sleep(random.uniform(3, 8))
+        rating = random.choice(["Buy", "Hold", "Sell"])
+        score = random.randint(-5, 5)
+        confidence = random.choice(["Low", "Medium", "High"])
+        return f"""Mock Gemini report for testing.
+
+RATING: {rating}
+SCORE: {score}
+CONFIDENCE: {confidence}"""
+
     async with genai.Client(api_key=GEMINI_API_KEY).aio as client:
         response = await client.models.generate_content(
             model="gemini-3.5-flash-lite",
@@ -135,6 +173,16 @@ async def analyze_with_gemini(prompt):
         return response.text
 
 async def analyze_with_claude(prompt):
+    if USE_MOCKS:
+        await asyncio.sleep(random.uniform(3, 8))
+        rating = random.choice(["Buy", "Hold", "Sell"])
+        score = random.randint(-5, 5)
+        confidence = random.choice(["Low", "Medium", "High"])
+        return f"""Mock Claude report for testing.
+
+RATING: {rating}
+SCORE: {score}
+CONFIDENCE: {confidence}"""
     async with anthropic.AsyncAnthropic(api_key=ANTHROPIC_API_KEY) as client:
         response = await client.messages.create(
             model="claude-haiku-5-5",
@@ -146,6 +194,16 @@ async def analyze_with_claude(prompt):
                 return block.text
 
 async def analyze_with_gpt(prompt):
+    if USE_MOCKS:
+        await asyncio.sleep(random.uniform(3, 8))
+        rating = random.choice(["Buy", "Hold", "Sell"])
+        score = random.randint(-5, 5)
+        confidence = random.choice(["Low", "Medium", "High"])
+        return f"""Mock GPT report for testing.
+
+RATING: {rating}
+SCORE: {score}
+CONFIDENCE: {confidence}"""
     async with openai.AsyncOpenAI(api_key=OPENAI_API_KEY) as client:
         response = await client.responses.create(
             model="gpt-6.2-sol",
