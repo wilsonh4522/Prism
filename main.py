@@ -10,6 +10,7 @@ import random
 from fastapi import FastAPI, HTTPException
 from dotenv import load_dotenv
 from google import genai
+from contextlib import asynccontextmanager
 
 load_dotenv()
 POLYGON_API_KEY = os.getenv("POLYGON_API_KEY")
@@ -19,7 +20,13 @@ OPENAI_API_KEY = os.getenv("OPEN_API_KEY")
 DATABASE_URL = os.getenv("DATABASE_URL")
 USE_MOCKS = os.getenv("USE_MOCKS")
 
-app = FastAPI()
+@asynccontextmanager
+async def lifespan(app):
+    app.state.pool = await asyncpg.create_pool(DATABASE_URL)
+    yield
+    await app.state.pool.close()
+
+app = FastAPI(lifespan=lifespan)
 
 @app.get("/add/{a},{b}")
 def add(a: int, b: int):
@@ -248,11 +255,10 @@ async def save_analysis(ticker, price, spy_price, summary, reports):
         VALUES ($1, $2, $3, $4, $5, $6)
     """
 
-    conn = await asyncpg.connect(DATABASE_URL)
-    analysis_id = await conn.fetchval(analysis_sql, ticker, price, spy_price, summary)
+    async with app.state.pool.acquire() as conn:
+        analysis_id = await conn.fetchval(analysis_sql, ticker, price, spy_price, summary)
 
-    for model, text in reports.items():
-        verdict = parse_verdict(text)
-        await conn.execute(reports_sql, analysis_id, model, verdict["rating"], verdict["score"], verdict["confidence"], text)
-    await conn.close()
+        for model, text in reports.items():
+            verdict = parse_verdict(text)
+            await conn.execute(reports_sql, analysis_id, model, verdict["rating"], verdict["score"], verdict["confidence"], text)
 
