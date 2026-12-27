@@ -256,9 +256,9 @@ async def save_analysis(ticker, price, spy_price, summary, reports):
     """
 
     async with app.state.pool.acquire() as conn:
-        analysis_id = await conn.fetchval(analysis_sql, ticker, price, spy_price, summary)
+        async with conn.transaction():
+            analysis_id = await conn.fetchval(analysis_sql, ticker, price, spy_price, summary)
 
-        for model, text in reports.items():
-            verdict = parse_verdict(text)
-            await conn.execute(reports_sql, analysis_id, model, verdict["rating"], verdict["score"], verdict["confidence"], text)
-
+            for model, text in reports.items():
+                verdict = parse_verdict(text)
+                await conn.execute(reports_sql, analysis_id, model, verdict["rating"], verdict["score"], verdict["confidence"], text)
