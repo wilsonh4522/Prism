@@ -220,6 +220,15 @@ CONFIDENCE: {confidence}"""
 
 @app.get("/ticker/{ticker}/analysis")
 async def analysis(ticker: str):
+    saved = await find_recent_analysis(ticker)
+    if saved is not None:
+        saved_reports = await get_saved_reports(saved["id"])
+        result = {}
+        for r in saved_reports:
+            result[r["model"]] = r["report"]
+        result["summary"] = saved["summary"]
+        return result
+
     data = await get_overview(ticker)
     current_price = data["Price"]["results"][0]["c"]
     spy_data = await get_price("SPY")
@@ -243,6 +252,30 @@ def parse_verdict(text):
         elif line.startswith("CONFIDENCE:"):
             confidence = line.split(":")[1].strip()
     return {"rating" : rating, "score" : score, "confidence" : confidence}
+
+async def find_recent_analysis(ticker):
+    recent_sql = """
+        SELECT id, summary
+        FROM analyses
+        WHERE created_at > now() - INTERVAL '1 day' AND ticker = $1
+        ORDER BY created_at DESC
+        LIMIT 1;
+    """
+
+    async with app.state.pool.acquire() as conn:
+        analysis_and_id = await conn.fetchrow(recent_sql, ticker)
+    return analysis_and_id
+
+async def get_saved_reports(id):
+    reports_sql = """
+        SELECT model, report
+        FROM reports
+        WHERE analysis_id = $1
+    """
+
+    async with app.state.pool.acquire() as conn:
+        report = await conn.fetch(reports_sql, id)
+    return report
 
 async def save_analysis(ticker, price, spy_price, summary, reports):
     analysis_sql = """
