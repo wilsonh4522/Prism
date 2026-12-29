@@ -220,6 +220,7 @@ CONFIDENCE: {confidence}"""
 
 @app.get("/ticker/{ticker}/analysis")
 async def analysis(ticker: str):
+    ticker = ticker.upper()
     saved = await find_recent_analysis(ticker)
     if saved is not None:
         saved_reports = await get_saved_reports(saved["id"])
